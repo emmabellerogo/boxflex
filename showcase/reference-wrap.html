@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>boxflex reference: flex-wrap and align-content</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 14px monospace; padding: 20px 20px 20px 120px; }
+  .case { display: flex; flex-wrap: wrap; align-items: flex-start;
+          width: 200px; height: 100px; background: #eef; margin-bottom: 30px; }
+  .case > div { width: 80px; height: 20px; background: #88c; outline: 1px solid #eef; }
+  pre { margin-top: 20px; }
+</style>
+</head>
+<body>
+<!-- In a row, column-gap is our Gap (along a line) and row-gap is our Cross_Gap (between lines). -->
+<!-- 1. C doesn't fit after A and B, so it starts line 2 -->
+<div class="case" data-name="1" style="align-content: flex-start;">
+  <div data-name="A"></div>
+  <div data-name="B"></div>
+  <div data-name="C"></div>
+</div>
+<!-- 2. gap along the line, cross gap between lines -->
+<div class="case" data-name="2" style="align-content: flex-start; column-gap: 10px; row-gap: 10px;">
+  <div data-name="A"></div>
+  <div data-name="B"></div>
+  <div data-name="C"></div>
+</div>
+<!-- 3. grow uses each line's own free space: 40 and 120 -->
+<div class="case" data-name="3" style="align-content: flex-start;">
+  <div data-name="A" style="flex-grow: 1;"></div>
+  <div data-name="B"></div>
+  <div data-name="C" style="flex-grow: 1;"></div>
+</div>
+<!-- 4. justify per line: leads of 20 and 60 -->
+<div class="case" data-name="4" style="align-content: flex-start; justify-content: center;">
+  <div data-name="A"></div>
+  <div data-name="B"></div>
+  <div data-name="C"></div>
+</div>
+<!-- 5. align-content stretch: 60 px left over, 30 per line -->
+<div class="case" data-name="5" style="align-content: stretch;">
+  <div data-name="A"></div>
+  <div data-name="B"></div>
+  <div data-name="C"></div>
+</div>
+<!-- 6. align-content center: lead of 30 -->
+<div class="case" data-name="6" style="align-content: center;">
+  <div data-name="A"></div>
+  <div data-name="B"></div>
+  <div data-name="C"></div>
+</div>
+<!-- 7. wrap-reverse: the first line sits at the bottom -->
+<div class="case" data-name="7" style="flex-wrap: wrap-reverse; align-content: flex-start;">
+  <div data-name="A"></div>
+  <div data-name="B"></div>
+  <div data-name="C"></div>
+</div>
+<!-- 8. a 250 px item gets its own line and shrinks to 200 -->
+<div class="case" data-name="8" style="align-content: flex-start;">
+  <div data-name="A"></div>
+  <div data-name="B" style="width: 250px;"></div>
+  <div data-name="C"></div>
+</div>
+<pre id="out"></pre>
+<script>
+  const lines = [];
+  for (const root of document.querySelectorAll('.case')) {
+    const r0 = root.getBoundingClientRect();
+    for (const el of root.querySelectorAll('[data-name]')) {
+      const r = el.getBoundingClientRect();
+      lines.push(`case ${root.dataset.name}  ${el.dataset.name} = (` +
+        `${r.x - r0.x}, ${r.y - r0.y}, ${r.width}, ${r.height})`);
+    }
+  }
+  document.getElementById('out').textContent = lines.join('\n');
+</script>
+</body>
+</html>
