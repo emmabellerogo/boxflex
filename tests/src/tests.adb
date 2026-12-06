@@ -695,6 +695,120 @@ end Test_Auto_Size_Edges;
    end Test_Reverse;
 
 
+procedure Test_Wrap is
+   T : Layout_Tree;
+   S : Flex_Style;
+   Root, A, B, C : Node_Id;
+   Box  : Flex_Style := Default_Style;   --  the container
+   Item : Flex_Style := Default_Style;   --  an 80 x 20 item
+
+   --  Builds the usual tree: a 200 x 100 wrap row and three items.
+   --  Each test changes the container or one item first.
+   procedure Build
+     (Box_Style, A_Style, B_Style, C_Style : Flex_Style) is
+   begin
+      Clear (T);
+      Insert (T, No_Node, Box_Style, Root);
+      Insert (T, Root, A_Style, A);
+      Insert (T, Root, B_Style, B);
+      Insert (T, Root, C_Style, C);
+      Boxflex.Layout_Plain.Compute (T, (Width => 200.0, Height => 100.0));
+   end Build;
+begin
+   Box.Direction := Row;
+   Box.Wrap := Wrap;
+   Box.Align := Flex_Start;
+   Item.Width := Px (80.0);
+   Item.Height := Px (20.0);
+
+   --  1. C doesn't fit after A and B, so it starts line 2
+   S := Box;
+   S.Lines := Flex_Start;
+   Build (S, Item, Item, Item);
+   Check ("wrap: third item starts a second line",
+          Layout_Of (T, A) = Make (0.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, B) = Make (80.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, C) = Make (0.0, 20.0, 80.0, 20.0));
+
+   --  2. Gap along the line, Cross_Gap between lines
+   S := Box;
+   S.Lines := Flex_Start;
+   S.Gap := 10.0;
+   S.Cross_Gap := 10.0;
+   Build (S, Item, Item, Item);
+   Check ("wrap: gap and cross gap",
+          Layout_Of (T, A) = Make (0.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, B) = Make (90.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, C) = Make (0.0, 30.0, 80.0, 20.0));
+
+   --  3. Grow uses each line's own free space: 40 and 120
+   declare
+      Grower : Flex_Style := Item;
+   begin
+      Grower.Grow := 1.0;
+      S := Box;
+      S.Lines := Flex_Start;
+      Build (S, Grower, Item, Grower);
+      Check ("wrap: grow per line",
+             Layout_Of (T, A) = Make (0.0, 0.0, 120.0, 20.0)
+             and then Layout_Of (T, B) = Make (120.0, 0.0, 80.0, 20.0)
+             and then Layout_Of (T, C) = Make (0.0, 20.0, 200.0, 20.0));
+   end;
+
+   --  4. Justify per line: leads of 20 and 60
+   S := Box;
+   S.Lines := Flex_Start;
+   S.Justify := Center;
+   Build (S, Item, Item, Item);
+   Check ("wrap: justify per line",
+          Layout_Of (T, A) = Make (20.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, B) = Make (100.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, C) = Make (60.0, 20.0, 80.0, 20.0));
+
+   --  5. Default Lines (Stretch): 60 px left over, 30 per line
+   S := Box;
+   Build (S, Item, Item, Item);
+   Check ("wrap: align-content stretch adds to each line",
+          Layout_Of (T, A) = Make (0.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, B) = Make (80.0, 0.0, 80.0, 20.0)
+          and then Layout_Of (T, C) = Make (0.0, 50.0, 80.0, 20.0));
+
+   --  6. Lines => Center: lead of 30
+   S := Box;
+   S.Lines := Center;
+   Build (S, Item, Item, Item);
+   Check ("wrap: align-content center",
+          Layout_Of (T, A) = Make (0.0, 30.0, 80.0, 20.0)
+          and then Layout_Of (T, B) = Make (80.0, 30.0, 80.0, 20.0)
+          and then Layout_Of (T, C) = Make (0.0, 50.0, 80.0, 20.0));
+
+   --  7. Wrap_Reverse: the first line sits at the bottom
+   S := Box;
+   S.Wrap := Wrap_Reverse;
+   S.Lines := Flex_Start;
+   Build (S, Item, Item, Item);
+   Check ("wrap: wrap-reverse stacks lines from the bottom",
+          Layout_Of (T, A) = Make (0.0, 80.0, 80.0, 20.0)
+          and then Layout_Of (T, B) = Make (80.0, 80.0, 80.0, 20.0)
+          and then Layout_Of (T, C) = Make (0.0, 60.0, 80.0, 20.0));
+
+   --  8. A 250 px item gets its own line and shrinks to 200
+   declare
+      Wide : Flex_Style := Item;
+   begin
+      Wide.Width := Px (250.0);
+      S := Box;
+      S.Lines := Flex_Start;
+      Build (S, Item, Wide, Item);
+      Check ("wrap: oversized item shrinks on its own line",
+             Layout_Of (T, A) = Make (0.0, 0.0, 80.0, 20.0)
+             and then Layout_Of (T, B) = Make (0.0, 20.0, 200.0, 20.0)
+             and then Layout_Of (T, C) = Make (0.0, 40.0, 80.0, 20.0));
+   end;
+end Test_Wrap;
+
+
+
 
    ---------------------------------------------------------------------
    --  Rules: expected values are worked out from the engine's rules in
@@ -1312,6 +1426,7 @@ begin
    Test_Percent;
    Test_Auto_Size_Edges;
    Test_Reverse;
+   Test_Wrap;
 
    New_Line;
    if Failures = 0 then
