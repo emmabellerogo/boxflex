@@ -143,10 +143,10 @@ package Boxflex.Flex with SPARK_Mode is
    --    6. Align / Self along the cross axis, Lines across lines,
    --    7. write positions.
    --
-   --  Implemented so far: steps 1 to 5 and 7, per line, with lines
-   --  stacked from the cross start. Still missing: align-content and
-   --  Wrap_Reverse (how the lines share the container's cross space). Reversed directions are
-   --  handled by the caller (Boxflex.Layout mirrors Pos_Main at write-back).
+   --  Implemented: steps 1 to 7, per line. Reversed directions and
+   --  Wrap_Reverse are handled by the caller: Boxflex.Layout mirrors
+   --  Pos_Main (Row_Reverse, Column_Reverse) or Pos_Cross (Wrap_Reverse)
+   --  at write-back.
 
    ---------------------------------------------------------------------
    --  Pieces, exposed so they can be tested and proved one at a time

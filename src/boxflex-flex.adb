@@ -372,14 +372,68 @@ package body Boxflex.Flex with SPARK_Mode is
       return To_Length (Units'Min (Biggest, Max_U));
    end Line_Cross;
 
+   -----------------
+   -- Align_Lines --
+   -----------------
+
+   procedure Align_Lines
+     (Lines   : Align_Content;
+      Free    : Units;
+      Count   : Units;
+      Lead    : out Units;
+      Between : out Units;
+      Extra   : out Units;
+      Rest    : out Units)
+     with Pre  => Free <= 2 ** 30 and then Count >= 1,
+          Post => Lead in 0 .. 2 ** 30 and then Between in 0 .. 2 ** 30
+                  and then Extra in 0 .. 2 ** 30 and then Rest in 0 .. Count - 1;
+   --  Step 6 across lines (align-content) for Count wrapped lines with
+   --  Free cross space left over. Lead = space before the first line,
+   --  Between = extra space after each cross gap, Extra = space added to
+   --  every line (Stretch), and the first Rest lines get one more unit,
+   --  the same leftover rule as flex-grow. No free space means none of it.
+
+   procedure Align_Lines
+     (Lines   : Align_Content;
+      Free    : Units;
+      Count   : Units;
+      Lead    : out Units;
+      Between : out Units;
+      Extra   : out Units;
+      Rest    : out Units) is
+   begin
+      Lead := 0;
+      Between := 0;
+      Extra := 0;
+      Rest := 0;
+      if Free > 0 then
+         case Lines is
+            when Flex_Start => null;
+            when Flex_End => Lead := Free;
+            when Center => Lead := Free / 2;
+            when Space_Between =>
+               if Count > 1 then
+                  Between := Free / (Count - 1);
+               end if;
+            when Space_Around =>
+               Between := Free / Count;
+               Lead := Between / 2;
+            when Stretch =>
+               Extra := Free / Count;
+               Rest := Free - Extra * Count;
+         end case;
+      end if;
+   end Align_Lines;
+
    -------------
    -- Resolve --
    -------------
 
-   --  Steps 1 to 5 and 7. Step 2 breaks the items into lines; steps 3
-   --  to 5 and 7 then run once per line. Lines stack along the cross
-   --  axis from the start (align-content Flex_Start).
-   --  Still missing: align-content and Wrap_Reverse (step 6, lines).
+   --  Steps 1 to 7. Step 2 breaks the items into lines; steps 3 to 5
+   --  and 7 then run once per line. For a wrap container, step 6 first
+   --  shares the container's leftover cross space between the lines
+   --  (align-content). Wrap_Reverse is laid out like Wrap here; the
+   --  caller mirrors the cross positions (Boxflex.Layout).
 
    procedure Resolve (C : Container; Items : in out Item_Array) is
       Gap   : constant Units := To_Units (C.Main_Gap);
@@ -391,6 +445,11 @@ package body Boxflex.Flex with SPARK_Mode is
       Count      : Natural;
       Line_Start : Units := 0;
       --  Where the current line starts on the cross axis.
+      Line_Gap   : Units := 0;
+      Line_Extra : Units := 0;
+      Line_Rest  : Units := 0;
+      --  align-content results: extra space after each cross gap, extra
+      --  cross size for every line, and how many lines get one unit more.
 
       function Pos (U : Units) return Coord is
          (if U >= Max_U then Max_Pos else Coord_Unit * Integer (U))
@@ -416,6 +475,30 @@ package body Boxflex.Flex with SPARK_Mode is
       --  Step 2: collect the items into lines (one line if No_Wrap).
       Form_Lines (C, Items, Lines, Count);
 
+      --  Step 6, across lines: a wrap container shares its leftover cross
+      --  space between the lines (align-content).
+      if C.Wrap /= No_Wrap and then Count >= 1 then
+         declare
+            Used : Units := 0;
+            --  Lines plus the cross gaps between them.
+         begin
+            for N in 1 .. Count loop
+               pragma Loop_Invariant (Used in 0 .. Max_U);
+               Used := Units'Min
+                 (Used + To_Units (Line_Cross (Items (Lines (N).First .. Lines (N).Last)))
+                       + (if N > 1 then To_Units (C.Cross_Gap) else 0),
+                  Max_U);
+            end loop;
+            Align_Lines (C.Lines,
+                         Free    => To_Units (C.Cross) - Used,
+                         Count   => Units (Count),
+                         Lead    => Line_Start,
+                         Between => Line_Gap,
+                         Extra   => Line_Extra,
+                         Rest    => Line_Rest);
+         end;
+      end if;
+
       for N in 1 .. Count loop
          pragma Loop_Invariant
            (for all J in Items'Range =>
@@ -436,9 +519,13 @@ package body Boxflex.Flex with SPARK_Mode is
             Distribute_Grow (C, Items (First .. Last));
             Distribute_Shrink (C, Items (First .. Last));
 
-            --  A wrapped line is as tall as its biggest item.
+            --  A wrapped line is as tall as its biggest item, plus its
+            --  share of the leftover space when align-content is Stretch.
             if C.Wrap /= No_Wrap then
-               LC.Cross := Line_Cross (Items (First .. Last));
+               LC.Cross := To_Length (Units'Min
+                 (To_Units (Line_Cross (Items (First .. Last))) + Line_Extra
+                  + (if Units (N) <= Line_Rest then 1 else 0),
+                  Max_U));
             end if;
 
             --  Step 4: Stretch. No declared cross size + Stretch = fill
@@ -486,9 +573,11 @@ package body Boxflex.Flex with SPARK_Mode is
                                  + To_Units (Items (K).Margin_Main_End) + Gap + Between;
             end loop;
 
-            --  The next line starts after this one and the cross gap.
+            --  The next line starts after this one, the cross gap and
+            --  any align-content space between lines.
             Line_Start := Units'Min
-              (Line_Start + To_Units (LC.Cross) + To_Units (C.Cross_Gap), Max_U);
+              (Line_Start + To_Units (LC.Cross) + To_Units (C.Cross_Gap) + Line_Gap,
+               Max_U);
          end;
       end loop;
    end Resolve;
