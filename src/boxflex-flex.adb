@@ -56,6 +56,10 @@ package body Boxflex.Flex with SPARK_Mode is
          pragma Loop_Invariant (Count = 0 or else Lines (Count).Last = K - 1);
          pragma Loop_Invariant (Used in 0 .. Units (K - Items'First) * 4 * 2 ** 30);
          pragma Loop_Invariant (if C.Wrap = No_Wrap then Count <= 1);
+         pragma Loop_Invariant
+           (for all M in 1 .. Count =>
+              Lines (M).First in Items'First .. K - 1
+              and then Lines (M).Last in Lines (M).First .. K - 1);
 
          Outer := To_Units (Items (K).Margin_Main_Start)
                   + To_Units (Hypothetical_Main (Items (K)))
@@ -168,7 +172,8 @@ package body Boxflex.Flex with SPARK_Mode is
        else (case Effective_Align (C, I) is
                when Center     => Free_Cross (C, I) / 2,
                when Flex_End   => Free_Cross (C, I),
-               when Auto | Stretch | Flex_Start | Baseline   => 0)); --  TODO: baseline alignment
+               when Auto | Stretch | Flex_Start | Baseline   => 0)) --  TODO: baseline alignment
+      with Post => Cross_Offset'Result in 0 .. 2 ** 30;
    --  How far past the Margin_Cross_Start the item sits on the cross axis.
    --  Baseline is out of scope for v1 (ARCHITECTURE.md), so it acts
    --  like Flex_Start for now.
@@ -302,21 +307,149 @@ package body Boxflex.Flex with SPARK_Mode is
       end loop;
    end Distribute_Shrink;
 
+   ------------------
+   -- Justify_Line --
+   ------------------
+
+   procedure Justify_Line
+     (Justify : Justify_Content;
+      Free    : Units;
+      Count   : Units;
+      Lead    : out Units;
+      Between : out Units)
+     with Pre  => Free <= 2 ** 30 and then Count >= 1,
+          Post => Lead in 0 .. 2 ** 30 and then Between in 0 .. 2 ** 30;
+   --  Step 5 for one line of Count items with Free space left over.
+   --  Lead = space before the first item, Between = extra space added
+   --  after each gap. No free space (or overflow) means no extra space.
+
+   procedure Justify_Line
+     (Justify : Justify_Content;
+      Free    : Units;
+      Count   : Units;
+      Lead    : out Units;
+      Between : out Units) is
+   begin
+      Lead := 0;
+      Between := 0;
+      if Free > 0 then
+         case Justify is
+            when Flex_Start => null;
+            when Flex_End => Lead := Free;
+            when Center => Lead := Free / 2;
+            when Space_Between =>
+               if Count > 1 then
+                  Between := Free / (Count - 1);
+               end if;
+            when Space_Around =>
+               Between := Free / Count;
+               Lead := Between / 2;
+            when Space_Evenly =>
+               Between := Free / (Count + 1);
+               Lead := Between;
+         end case;
+      end if;
+   end Justify_Line;
+
+   ----------------
+   -- Line_Cross --
+   ----------------
+
+   function Line_Cross (Items : Item_Array) return Length;
+   --  Cross size of one wrapped line: its biggest item, margins included.
+
+   function Line_Cross (Items : Item_Array) return Length is
+      Max_U   : constant Units := To_Units (Length'Last);
+      Biggest : Units := 0;
+   begin
+      for K in Items'Range loop
+         pragma Loop_Invariant (Biggest in 0 .. 3 * Max_U);
+         Biggest := Units'Max
+           (Biggest, To_Units (Items (K).Margin_Cross_Start)
+                     + To_Units (Items (K).Cross)
+                     + To_Units (Items (K).Margin_Cross_End));
+      end loop;
+      return To_Length (Units'Min (Biggest, Max_U));
+   end Line_Cross;
+
+   -----------------
+   -- Align_Lines --
+   -----------------
+
+   procedure Align_Lines
+     (Lines   : Align_Content;
+      Free    : Units;
+      Count   : Units;
+      Lead    : out Units;
+      Between : out Units;
+      Extra   : out Units;
+      Rest    : out Units)
+     with Pre  => Free <= 2 ** 30 and then Count >= 1,
+          Post => Lead in 0 .. 2 ** 30 and then Between in 0 .. 2 ** 30
+                  and then Extra in 0 .. 2 ** 30 and then Rest in 0 .. Count - 1;
+   --  Step 6 across lines (align-content) for Count wrapped lines with
+   --  Free cross space left over. Lead = space before the first line,
+   --  Between = extra space after each cross gap, Extra = space added to
+   --  every line (Stretch), and the first Rest lines get one more unit,
+   --  the same leftover rule as flex-grow. No free space means none of it.
+
+   procedure Align_Lines
+     (Lines   : Align_Content;
+      Free    : Units;
+      Count   : Units;
+      Lead    : out Units;
+      Between : out Units;
+      Extra   : out Units;
+      Rest    : out Units) is
+   begin
+      Lead := 0;
+      Between := 0;
+      Extra := 0;
+      Rest := 0;
+      if Free > 0 then
+         case Lines is
+            when Flex_Start => null;
+            when Flex_End => Lead := Free;
+            when Center => Lead := Free / 2;
+            when Space_Between =>
+               if Count > 1 then
+                  Between := Free / (Count - 1);
+               end if;
+            when Space_Around =>
+               Between := Free / Count;
+               Lead := Between / 2;
+            when Stretch =>
+               Extra := Free / Count;
+               Rest := Free - Extra * Count;
+         end case;
+      end if;
+   end Align_Lines;
+
    -------------
    -- Resolve --
    -------------
 
-   --  Steps 1, 3 (grow and shrink, single line), 4 (stretch),
-   --  5 (justify, single line), 6 (align, single line) and 7.
-   --  Still missing: wrap, reversed directions.
+   --  Steps 1 to 7. Step 2 breaks the items into lines; steps 3 to 5
+   --  and 7 then run once per line. For a wrap container, step 6 first
+   --  shares the container's leftover cross space between the lines
+   --  (align-content). Wrap_Reverse is laid out like Wrap here; the
+   --  caller mirrors the cross positions (Boxflex.Layout).
 
    procedure Resolve (C : Container; Items : in out Item_Array) is
-      Cursor : Units := 0;
-      Between : Units := 0;
-      Gap    : constant Units := To_Units (C.Main_Gap);
+      Gap   : constant Units := To_Units (C.Main_Gap);
       Max_U : constant Units := To_Units (Length'Last);
       --   Max_Pos = Coord'Last - Length'Last, and Length'Last = 2**22
       --   so a position below Length'Last (as a Coord) is safe
+
+      Lines      : Line_Array (1 .. Items'Length);
+      Count      : Natural;
+      Line_Start : Units := 0;
+      --  Where the current line starts on the cross axis.
+      Line_Gap   : Units := 0;
+      Line_Extra : Units := 0;
+      Line_Rest  : Units := 0;
+      --  align-content results: extra space after each cross gap, extra
+      --  cross size for every line, and how many lines get one unit more.
 
       function Pos (U : Units) return Coord is
          (if U >= Max_U then Max_Pos else Coord_Unit * Integer (U))
@@ -324,75 +457,128 @@ package body Boxflex.Flex with SPARK_Mode is
       --   Units to Coord, saturating at Max_Pos.
 
    begin
-   --  Step 1: every item starts at its hypothetical main size.
+   --  Step 1: every item starts at its hypothetical main size, at
+   --  position 0 until it is placed.
       for K in Items'Range loop
+         pragma Loop_Invariant
+           (for all J in Items'Range =>
+              Inputs_Unchanged (Items'Loop_Entry (J), Items (J)));
+         pragma Loop_Invariant
+           (for all J in Items'First .. K - 1 => Placed_In_Range (Items (J)));
          Items (K).Main := Hypothetical_Main (Items (K));
          Items (K).Cross :=
             Clamp (Items (K).Content_Cross, Items (K).Min_Cross, Items (K).Max_Cross);
+         Items (K).Pos_Main := 0.0;
+         Items (K).Pos_Cross := 0.0;
       end loop;
 
-      --   Step 3: Share free space by Grow, or overflow by Shrink
-      --   (single line only for now)
-      if C.Wrap = No_Wrap then
-         Distribute_Grow (C, Items);
-         Distribute_Shrink (C, Items);
+      --  Step 2: collect the items into lines (one line if No_Wrap).
+      Form_Lines (C, Items, Lines, Count);
+
+      --  Step 6, across lines: a wrap container shares its leftover cross
+      --  space between the lines (align-content).
+      if C.Wrap /= No_Wrap and then Count >= 1 then
+         declare
+            Used : Units := 0;
+            --  Lines plus the cross gaps between them.
+         begin
+            for N in 1 .. Count loop
+               pragma Loop_Invariant (Used in 0 .. Max_U);
+               Used := Units'Min
+                 (Used + To_Units (Line_Cross (Items (Lines (N).First .. Lines (N).Last)))
+                       + (if N > 1 then To_Units (C.Cross_Gap) else 0),
+                  Max_U);
+            end loop;
+            Align_Lines (C.Lines,
+                         Free    => To_Units (C.Cross) - Used,
+                         Count   => Units (Count),
+                         Lead    => Line_Start,
+                         Between => Line_Gap,
+                         Extra   => Line_Extra,
+                         Rest    => Line_Rest);
+         end;
       end if;
 
-      --  Step 4: Stretch. No declared cross size + Stretch = fill the line.
-      for K in Items'Range loop
-         if Effective_Align (C, Items (K)) = Stretch
-         and then not Items (K).Cross_Definite
-         then
-            declare
-               R : constant Units := Room (C, Items (K));
-            begin
-               Items (K).Cross :=
-                  Clamp ((if R <= 0 then 0.0 else To_Length (R)),
-                         Items (K).Min_Cross, Items (K).Max_Cross);
-            end;
-         end if;
-      end loop;
-
-      --  Step 5: Justify. Lead = space before the first item, Between =
-      --  extra space added after each gap. Single line only for now.
-      declare
-         Free : constant Units :=
-           (if C.Wrap = No_Wrap then Main_Free (C, Items) else 0);
-         N    : constant Units := Units (Items'Length);
-      begin
-         if Free > 0 and then N > 0 then
-            case C.Justify is
-               when Flex_Start => null;
-               when Flex_End => Cursor := Free;
-               when Center => Cursor := Free / 2;
-               when Space_Between =>
-                  if N > 1 then
-                     Between := Free / (N - 1);
-                  end if;
-               when Space_Around =>
-                  Between := Free / N;
-                  Cursor := Between / 2;
-               when Space_Evenly =>
-                  Between := Free / (N + 1);
-                  Cursor := Between;
-            end case;
-         end if;
-         pragma Assert (Cursor in 0 .. 2 ** 30 and then Between in 0 .. 2 ** 30);
-      end;
-
-      --  Step 7: place items one after the other along the main axis.
-      for K in Items'Range loop
-         pragma Loop_Invariant (Cursor in 0 .. Units (K - Items'First + 1) * 5 * 2 ** 30);
+      for N in 1 .. Count loop
          pragma Loop_Invariant
-            (for all J in Items'First .. K - 1 => Placed_In_Range (Items (J)));
+           (for all J in Items'Range =>
+              Inputs_Unchanged (Items'Loop_Entry (J), Items (J))
+              and then Placed_In_Range (Items (J)));
+         pragma Loop_Invariant (Line_Start in 0 .. Max_U);
+         declare
+            First   : constant Positive := Lines (N).First;
+            Last    : constant Positive := Lines (N).Last;
+            LC      : Container := C;
+            --  The container as this line sees it. Same as C, except
+            --  that a wrapped line's cross size is its own, not C's.
+            Cursor  : Units;
+            Between : Units;
+         begin
+            --  Step 3: share this line's free space by Grow, or its
+            --  overflow by Shrink.
+            Distribute_Grow (C, Items (First .. Last));
+            Distribute_Shrink (C, Items (First .. Last));
 
-         Cursor := Cursor + To_Units (Items (K).Margin_Main_Start);
-         Items (K).Pos_Main := Pos (Cursor);
-         Items (K).Pos_Cross :=
-            Pos (To_Units (Items (K).Margin_Cross_Start) + Cross_Offset (C, Items (K)));
+            --  A wrapped line is as tall as its biggest item, plus its
+            --  share of the leftover space when align-content is Stretch.
+            if C.Wrap /= No_Wrap then
+               LC.Cross := To_Length (Units'Min
+                 (To_Units (Line_Cross (Items (First .. Last))) + Line_Extra
+                  + (if Units (N) <= Line_Rest then 1 else 0),
+                  Max_U));
+            end if;
 
-         Cursor := Cursor + To_Units (Items (K).Main)
-                           + To_Units (Items (K).Margin_Main_End) + Gap + Between;
+            --  Step 4: Stretch. No declared cross size + Stretch = fill
+            --  the line.
+            for K in First .. Last loop
+               pragma Loop_Invariant
+                 (for all J in Items'Range =>
+                    Inputs_Unchanged (Items'Loop_Entry (J), Items (J))
+                    and then Placed_In_Range (Items (J)));
+               if Effective_Align (LC, Items (K)) = Stretch
+               and then not Items (K).Cross_Definite
+               then
+                  declare
+                     R : constant Units := Room (LC, Items (K));
+                  begin
+                     Items (K).Cross :=
+                        Clamp ((if R <= 0 then 0.0 else To_Length (R)),
+                               Items (K).Min_Cross, Items (K).Max_Cross);
+                  end;
+               end if;
+            end loop;
+
+            --  Step 5: Justify this line.
+            Justify_Line (C.Justify,
+                          Free    => Main_Free (C, Items (First .. Last)),
+                          Count   => Units (Last - First + 1),
+                          Lead    => Cursor,
+                          Between => Between);
+
+            --  Step 7: place this line's items one after the other along
+            --  the main axis, and at Line_Start on the cross axis.
+            for K in First .. Last loop
+               pragma Loop_Invariant (Cursor in 0 .. Units (K - First + 1) * 5 * 2 ** 30);
+               pragma Loop_Invariant
+                 (for all J in Items'Range =>
+                    Inputs_Unchanged (Items'Loop_Entry (J), Items (J))
+                    and then Placed_In_Range (Items (J)));
+               Cursor := Cursor + To_Units (Items (K).Margin_Main_Start);
+               Items (K).Pos_Main := Pos (Cursor);
+               Items (K).Pos_Cross :=
+                  Pos (Line_Start + To_Units (Items (K).Margin_Cross_Start)
+                       + Cross_Offset (LC, Items (K)));
+
+               Cursor := Cursor + To_Units (Items (K).Main)
+                                 + To_Units (Items (K).Margin_Main_End) + Gap + Between;
+            end loop;
+
+            --  The next line starts after this one, the cross gap and
+            --  any align-content space between lines.
+            Line_Start := Units'Min
+              (Line_Start + To_Units (LC.Cross) + To_Units (C.Cross_Gap) + Line_Gap,
+               Max_U);
+         end;
       end loop;
    end Resolve;
 

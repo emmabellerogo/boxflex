@@ -143,9 +143,10 @@ package Boxflex.Flex with SPARK_Mode is
    --    6. Align / Self along the cross axis, Lines across lines,
    --    7. write positions.
    --
-   --  Implemented so far: steps 1, 3, 4, 5 and 6 (single line) and 7.
-   --  Still missing: wrap and align-content. Reversed directions are
-   --  handled by the caller (Boxflex.Layout mirrors Pos_Main at write-back).
+   --  Implemented: steps 1 to 7, per line. Reversed directions and
+   --  Wrap_Reverse are handled by the caller: Boxflex.Layout mirrors
+   --  Pos_Main (Row_Reverse, Column_Reverse) or Pos_Cross (Wrap_Reverse)
+   --  at write-back.
 
    ---------------------------------------------------------------------
    --  Pieces, exposed so they can be tested and proved one at a time
@@ -177,7 +178,10 @@ package Boxflex.Flex with SPARK_Mode is
        Post => Count <= Items'Length
                and then (if Items'Length > 0 then Count >= 1)
                and then (if C.Wrap = No_Wrap and then Items'Length > 0
-                         then Count = 1);
+                         then Count = 1)
+               and then (for all N in 1 .. Count =>
+                           Lines (N).First in Items'Range
+                           and then Lines (N).Last in Lines (N).First .. Items'Last);
    --  Step 2. Breaks at the first item that no longer fits C.Main. A
    --  line always takes at least one item, so an item wider than the
    --  container overflows its own line instead of opening an empty one.
@@ -187,7 +191,8 @@ package Boxflex.Flex with SPARK_Mode is
        Pre  => Items'Length <= Max_Nodes,
        Post => (for all K in Items'Range =>
                   Inputs_Unchanged (Items'Old (K), Items (K))
-                  and then Items (K).Main >= Items'Old (K).Main);
+                  and then Items (K).Main >= Items'Old (K).Main
+                  and then (if Placed_In_Range (Items'Old (K)) then Placed_In_Range (Items (K))));
    --  Step 3, positive free space only, for a single line. Expects each
    --  item's Main to already hold its hypothetical main size. Shares the
    --  space left on the line among the items in proportion to Grow, and
@@ -199,7 +204,8 @@ package Boxflex.Flex with SPARK_Mode is
      with
        Pre  => Items'Length <= Max_Nodes,
        Post => (for all K in Items'Range =>
-                  Inputs_Unchanged (Items'Old (K), Items (K)));
+                  Inputs_Unchanged (Items'Old (K), Items (K))
+                  and then (if Placed_In_Range (Items'Old (K)) then Placed_In_Range (Items (K))));
    --  Step 3, negative free space, for a single line. When the items
    --  overflow C.Main, each one gives up overflow * (Shrink * Main) /
    --  (sum of Shrink * Main). An item that would go below Min_Main is
